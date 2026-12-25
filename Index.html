@@ -1,0 +1,202 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+<title>Voo Livre 3D</title>
+<meta name="claude:search" content="Simulador de avião em 3D de voo livre, em português, de dia ou de noite, com quatro pistas, manche virtual, potência, flaps, leme, trem de pouso, piloto automático, luzes, freio, várias câmeras e instrumentos. Jogo de voo com casas e vilas.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{--p:#1d2a36;--t:#f2f5f7;--a:#ffc53d;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--p);color:var(--t);font:500 16px 'Barlow Semi Condensed',system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+*{box-sizing:border-box}
+#app{display:flex;flex-direction:column;height:100%}
+#view{flex:1;position:relative;min-height:0}
+canvas#c{position:absolute;inset:0;width:100%;height:100%}
+#dica{position:absolute;top:8px;left:8px;right:8px;margin:0;text-align:center;font-weight:700;color:#ffc53d;text-shadow:0 1px 3px #000;pointer-events:none}
+#adi{position:absolute;right:8px;bottom:8px;border-radius:50%;border:3px solid var(--p)}
+#inst{display:flex;justify-content:space-around;text-align:center;padding:5px;border-bottom:1px solid #ffffff22}
+#inst span{display:block;font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+#ctl{display:flex;gap:12px;padding:10px;align-items:center;justify-content:center}
+#stick{width:130px;height:130px;border-radius:50%;background:#0d151d;border:2px solid #56697a;position:relative;touch-action:none;flex:none}
+#knob{position:absolute;width:52px;height:52px;left:37px;top:37px;border-radius:50%;background:var(--t);pointer-events:none}
+#side{flex:1;max-width:340px;display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px}
+label{grid-column:1/4}#c{touch-action:none}#zoom{position:absolute;left:8px;bottom:8px;display:flex;gap:6px}#zoom button{width:44px}input{width:100%;height:34px;accent-color:var(--a)}
+button{font:700 16px inherit;font-family:inherit;padding:10px 4px;border:0;border-radius:6px;background:#3b4d5e;color:var(--t);touch-action:none}
+button.on{background:var(--t);color:var(--p)}
+.glow{outline:3px solid var(--a);outline-offset:2px}
+@media (orientation:landscape) and (max-height:600px){
+#app{display:block;position:relative}#view{position:absolute;inset:0}
+#inst{position:absolute;top:0;left:25%;right:25%;background:#1d2a36cc;font-size:12px;padding:3px}#inst span{font-size:18px}
+#dica{top:52px}
+#adi{top:6px;right:8px;bottom:auto;width:70px;height:70px}
+#zoom{left:calc(50% - 47px)}
+#ctl{position:absolute;left:0;right:0;bottom:0;justify-content:space-between;align-items:flex-end;pointer-events:none;padding:8px}
+#stick,#side{pointer-events:auto}#stick{opacity:.85}
+#side{flex:none;width:230px;gap:4px;background:#1d2a36bb;padding:6px;border-radius:8px;font-size:13px}
+#side button{font-size:13px;padding:6px 2px}input{height:26px}}
+</style></head><body>
+<div id="app">
+<div id="view"><canvas id="c"></canvas>
+<p id="dica" aria-live="polite"></p>
+<div id="zoom"><button id="zi" aria-label="Aproximar">+</button><button id="zo" aria-label="Afastar">−</button></div>
+<canvas id="adi" width="90" height="90" aria-label="Horizonte artificial"></canvas></div>
+<div id="inst"><div>Velocidade (nós)<span id="iv"></span></div><div>Altitude (pés)<span id="ia"></span></div><div>Proa<span id="ih"></span></div><div>Subida (pés/min)<span id="is"></span></div></div>
+<div id="ctl"><div id="stick"><div id="knob"></div></div>
+<div id="side"><label>Potência <b id="pw">0%</b><input id="thr" type="range" min="0" max="100" value="0"></label>
+<button id="eng">Ligar motor</button>
+<button id="pista">Pista 1</button>
+<button id="flap">Flaps</button><button id="brk">Freio</button><button id="gear" class="on">Trem</button>
+<button id="le">◀ Leme</button><button id="apb">Piloto auto</button><button id="ld">Leme ▶</button>
+<button id="cam">Câmera: Atrás</button><button id="lux">Luzes</button><button id="rst">Reiniciar</button><button id="noite">Noite</button></div></div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),D=Math.PI/180,clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+let R,scene,camera,plane,prop,gearG,lamp,beam;
+let gear=true,ap=false,lights=false,rud=0,cam=0,az=0,el=0,zoom=1,apY=0,apP=0;
+const CAMS=['Atrás','Cabine','Lateral','Frente','Asa','Torre','Cima'];
+let night=false,setNight=()=>{};
+const RW=[[0,-550,1200,0],[250,-550,1200,0],[-500,-900,800,0],[600,-1500,900,90]];let rw=0;
+const onRunway=(x,z,m)=>RW.some(([cx,cz,len,hd])=>{const a=Math.abs(x-cx),l=Math.abs(z-cz);return (hd?l:a)<21+m&&(hd?a:l)<len/2+5+m});
+function box(w,h,d,col,x,y,z,par){const m=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),new THREE.MeshLambertMaterial({color:col}));m.position.set(x,y,z);(par||scene).add(m);return m}
+try{
+R=new THREE.WebGLRenderer({canvas:$('c'),antialias:true});
+scene=new THREE.Scene();scene.background=new THREE.Color(0x8ec9ee);scene.fog=new THREE.Fog(0x8ec9ee,600,4000);
+camera=new THREE.PerspectiveCamera(65,1,.5,6000);
+const hemi=new THREE.HemisphereLight(0xffffff,0x446644,1);scene.add(hemi);
+box(20000,1,20000,0x4f8a48,0,-.8,0);
+for(const[cx,cz,len,hd]of RW){const g=new THREE.Group();g.position.set(cx,0,cz);g.rotation.y=-hd*D;scene.add(g);
+box(40,.3,len,0x3a3f45,0,-.2,0,g);
+for(let z=len/2-20;z>-len/2+10;z-=40)box(1.2,.1,18,0xffffff,0,0,z,g);
+for(let x=-16;x<=16;x+=4)for(const z of[len/2-10,10-len/2])box(2,.1,14,0xffffff,x,0,z,g)}
+const spot=()=>{let x,z;do{x=(Math.random()-.5)*2600;z=(Math.random()-.5)*3600-500}while(onRunway(x,z,45)||(x>40&&x<110&&z<30&&z>-240));return[x,z]};
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+const tg=new THREE.ConeGeometry(5,14,6),tm=mat(0x2c5e34);
+for(let i=0;i<180;i++){const[x,z]=spot(),t=new THREE.Mesh(tg,tm);t.position.set(x,7,z);scene.add(t)}
+const wg=new THREE.BoxGeometry(10,7,12),rg=new THREE.ConeGeometry(9,5,4),dg=new THREE.BoxGeometry(10.2,2,2),
+walls=[0xf2e8d5,0xe9b44c,0x9cc3d5,0xe8a0a0,0xffffff].map(mat),roofs=[0xa63d2f,0x6b3f2a,0x3f4a5a].map(mat),dm=mat(0x3a2a20);
+function house(x,z){if(onRunway(x,z,35))return;const g=new THREE.Group(),a=new THREE.Mesh(wg,walls[Math.random()*5|0]),r=new THREE.Mesh(rg,roofs[Math.random()*3|0]),d=new THREE.Mesh(dg,dm);
+a.position.y=3.5;r.position.y=9.5;r.rotation.y=Math.PI/4;d.position.y=3.5;g.add(a,r,d);g.position.set(x,0,z);scene.add(g)}
+for(const[vx,vz]of[[-180,-150],[-220,-650],[130,-800],[420,-200],[-150,300],[400,-1150]])for(let i=0;i<5;i++)for(let k=0;k<5;k++)house(vx+i*26-52+Math.random()*6,vz+k*30-60+Math.random()*8);
+for(let i=0;i<30;i++){const a=i/30*6.28,h=200+Math.random()*300,m=new THREE.Mesh(new THREE.ConeGeometry(350,h,5),new THREE.MeshLambertMaterial({color:0x66788a}));m.position.set(Math.cos(a)*3200,h/2,Math.sin(a)*3200-500);scene.add(m)}
+plane=new THREE.Group();plane.rotation.order='YXZ';scene.add(plane);
+const W=0xf4f6f8,V=0xd8342c,K=0x1b1b1f;
+const add=(g,c,x,y,z,par=plane,o=1)=>{const m=new THREE.Mesh(g,new THREE.MeshPhongMaterial({color:c,shininess:80,transparent:o<1,opacity:o}));m.position.set(x,y,z);par.add(m);return m};
+const oval=(rx,ry,rz,c,x,y,z,par,o)=>{const m=add(new THREE.SphereGeometry(1,32,16),c,x,y,z,par,o);m.scale.set(rx,ry,rz);return m};
+const body=new THREE.LatheGeometry([[0,-4.2],[.15,-4],[.35,-2.8],[.65,-1],[.85,.8],[.85,2.2],[.7,3],[0,3.3]].map(a=>new THREE.Vector2(...a)),32);
+add(body,W,0,1.7,0).rotation.x=-Math.PI/2;
+oval(.55,.6,1.3,0x3aa0d8,0,2.35,-.8,plane,.8);
+oval(6,.12,.95,W,0,1.55,-.5);for(const x of[-5.4,5.4]){oval(.9,.15,.7,V,x,1.55,-.5);oval(.12,.12,.12,x<0?0xff2222:0x22ff55,x*1.17,1.55,-.5)}
+oval(2.3,.08,.55,V,0,1.85,3.6);oval(.09,1.2,.65,V,0,2.7,3.6);
+oval(.87,.87,.3,V,0,1.7,-2.3);
+prop=new THREE.Group();prop.position.set(0,1.7,-3.45);plane.add(prop);
+oval(.3,.3,.5,V,0,0,0,prop);oval(1.6,.14,.04,K,0,0,0,prop);oval(.14,1.6,.04,K,0,0,0,prop);
+gearG=new THREE.Group();plane.add(gearG);
+for(const[x,z]of[[-1.4,0],[1.4,0],[0,-2.4]]){add(new THREE.CylinderGeometry(.08,.08,1,12),0x99a0a8,x,.85,z,gearG);add(new THREE.TorusGeometry(.28,.16,16,24),K,x,.44,z,gearG).rotation.y=Math.PI/2;oval(.24,.34,.6,V,x,.75,z,gearG)}
+lamp=oval(.18,.18,.18,0xffffff,0,1.2,-2.9);
+beam=new THREE.SpotLight(0xfff2c0,0,200,.5,.5);beam.position.set(0,1.5,-3);beam.target.position.set(0,-3,-40);plane.add(beam,beam.target);
+for(let i=0;i<40;i++){const x=(Math.random()-.5)*2500,y=200+Math.random()*200,z=(Math.random()-.5)*3000;for(let k=0;k<4;k++)oval(30,16,25,0xffffff,x+k*28,y+(k%2)*10,z)}
+box(14,30,14,0xd9d4c7,70,15,-200);box(22,8,22,0x23445e,70,34,-200);
+for(let k=0;k<4;k++)box(30,14,40,0x9aa5ae,75,7,-20-k*60);
+const nt=new THREE.Group();nt.visible=false;scene.add(nt);
+const glow=c=>new THREE.MeshBasicMaterial({color:c,fog:false}),lg=new THREE.BoxGeometry(1,1,1),lm=glow(0xffdd77),gm=glow(0x33ff66),em=glow(0xff3333);
+const dot=(g,m,x,y,z)=>{const o=new THREE.Mesh(g,m);o.position.set(x,y,z);nt.add(o)};
+for(const[cx,cz,len,hd]of RW)for(let k=-len/2;k<=len/2;k+=40)for(const sd of[-21,21]){const m=k==len/2?gm:k==-len/2?em:lm;hd?dot(lg,m,cx-k,.6,cz+sd):dot(lg,m,cx+sd,.6,cz+k)}
+const sg=new THREE.SphereGeometry(1.5,6,6),wm=glow(0xffffff);
+for(let i=0;i<300;i++){const a=Math.random()*6.28,e=.1+Math.random()*1.4;dot(sg,wm,Math.cos(a)*Math.cos(e)*3800,Math.sin(e)*3800,Math.sin(a)*Math.cos(e)*3800)}
+dot(new THREE.SphereGeometry(110,24,16),glow(0xf4f1d8),-1500,1500,-2800);
+setNight=on=>{nt.visible=on;const c=on?0x07102a:0x8ec9ee;scene.background.setHex(c);scene.fog.color.setHex(c);hemi.intensity=on?.25:1;dm.emissive.setHex(on?0xffc860:0)};
+}catch(e){$('dica').textContent='Recarregue a página ou tente outro navegador.'}
+
+let s,flaps=false,brake=false,sx=0,sy=0,msg='';
+const keys={};
+function reset(){
+
+s={x:0,y:0,z:0,v:0,pitch:0,roll:0,psi:0,hd:0,vs:0,thr:0,ground:true,crash:false,eng:false};
+flaps=false;$('flap').className='';$('thr').value=0;msg='';rw=0;$('pista').textContent='Pista 1';gear=true;ap=false;rud=0;sync();$('dica').textContent=''}
+function sync(){$('eng').classList.toggle('on',s.eng);$('eng').textContent=s.eng?'Desligar motor':'Ligar motor';$('gear').classList.toggle('on',gear);$('apb').classList.toggle('on',ap);$('lux').classList.toggle('on',lights)}
+function crash(m){s.crash=true;msg=m+' Toque em “Reiniciar”.'}
+
+function update(dt){
+if(s.crash)return;
+s.thr=s.eng?$('thr').value/100:0;
+const ix=clamp(sx+(keys.ArrowRight?1:0)-(keys.ArrowLeft?1:0),-1,1),iy=clamp(sy+(keys.ArrowDown?1:0)-(keys.ArrowUp?1:0),-1,1);
+const stall=flaps?23:27,br=(brake||keys[' '])&&s.ground;
+s.v+=(s.thr*4.5-(flaps?.0023:.0009)-(gear?0:.0002)*s.v*s.v-5.5*Math.sin(s.pitch)-(s.ground?.3+(br?5:0):0))*dt;
+s.v=Math.max(0,s.v);
+if(s.ground){
+s.roll=0;s.psi+=clamp(ix+rud,-1,1)*.35*Math.min(1,s.v/10)*dt;
+s.pitch=s.v>30?clamp(s.pitch+iy*.3*dt-(iy?0:s.pitch*dt),0,.2):s.pitch*(1-3*dt);
+s.vs=0;if(s.v>31&&s.pitch>.04){s.ground=false;s.y=.3}
+}else{
+s.roll=ix?clamp(s.roll+ix*.8*dt,-1,1):s.roll*(1-1.2*dt);
+s.pitch=iy?clamp(s.pitch+iy*.3*dt,-.4,.4):s.pitch*(1-.8*dt);
+if(s.v<stall)s.pitch=Math.max(-.3,s.pitch-.5*dt);
+s.psi+=9.8*Math.tan(s.roll)/Math.max(s.v,20)*dt;
+s.vs=s.v*Math.sin(s.pitch)-Math.max(0,(flaps?31:36)-s.v)*.35;
+s.psi+=rud*.15*dt;
+if(ap){if(ix||iy){ap=false;sync()}else{const e=Math.atan2(Math.sin(apP-s.psi),Math.cos(apP-s.psi));s.roll=clamp(e*1.5,-.4,.4);s.pitch=clamp((apY-s.y)*.01+Math.max(0,(flaps?31:36)-s.v)*.35/Math.max(s.v,20),-.15,.2)}}
+s.y+=s.vs*dt}
+s.x+=Math.sin(s.psi)*s.v*Math.cos(s.pitch)*dt;s.z-=Math.cos(s.psi)*s.v*Math.cos(s.pitch)*dt;
+s.hd=((s.psi/D)%360+360)%360;
+const onRw=onRunway(s.x,s.z,0);
+if(!s.ground&&s.y<=0){s.y=0;
+if(!gear)crash('Pousou sem trem de pouso.');else if(!onRw)crash('Tocou fora da pista.');else if(s.vs<-4)crash('Pouso duro demais.');else if(Math.abs(s.roll)>.2)crash('Asa bateu no chão.');else if(s.pitch<-.07)crash('Nariz bateu primeiro.');else{s.ground=true;s.pitch=0}}
+if(s.ground&&!onRw&&s.v>5)crash('Saiu da pista.');
+if(s.crash)return;
+$('dica').textContent=!s.ground&&s.v<(flaps?25:29)?'⚠ ESTOL! Abaixe o nariz e dê potência.':''}
+
+function draw(dt){
+if(plane){
+const w=$('view').clientWidth,h=$('view').clientHeight;R.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();
+plane.position.set(s.x,s.y,s.z);plane.rotation.set(s.pitch,-s.psi,-s.roll);if(s.eng)prop.rotation.z+=(s.thr*40+12)*dt;
+gearG.visible=gear;lamp.visible=lights;beam.intensity=lights?3:0;plane.visible=cam!=1;
+camera.up.set(0,1,0);
+if(cam==1){camera.position.set(s.x,s.y+2.8,s.z);camera.rotation.order='YXZ';camera.rotation.set(s.pitch+el,-s.psi-az,-s.roll)}
+else if(cam==5){camera.position.set(65,42,-200);camera.lookAt(plane.position)}
+else{const[off,dist,hi]=[[0,18,5],0,[1.57,18,2],[3.14,16,3],[1.2,8,2],0,[0,1,70]][cam],a=s.psi+off+az,d=dist*zoom;
+camera.position.set(s.x-Math.sin(a)*d,Math.max(1,s.y+2+(hi+el*20)*zoom),s.z+Math.cos(a)*d);camera.lookAt(s.x,s.y+2,s.z)}
+camera.fov=cam==5?clamp(1800/camera.position.distanceTo(plane.position),4,60)*zoom:65;camera.updateProjectionMatrix();
+R.render(scene,camera)}
+$('iv').textContent=Math.round(s.v*1.944);$('ia').textContent=Math.round(s.y*3.281);$('ih').textContent=String(Math.round(s.hd)%360).padStart(3,'0')+'°';$('is').textContent=Math.round(s.vs*197/10)*10;$('pw').textContent=Math.round(s.thr*100)+'%';
+const g=$('adi').getContext('2d');g.save();g.translate(45,45);g.rotate(-s.roll);const y=s.pitch/D*2;g.fillStyle='#3d8fd1';g.fillRect(-90,-90,180,90+y);g.fillStyle='#8a5a32';g.fillRect(-90,y,180,90);g.fillStyle='#fff';g.fillRect(-60,y-1,120,2);for(const p of[-10,10])g.fillRect(-12,y-p*2,24,1);g.restore();g.fillStyle='#ffc53d';g.fillRect(20,43,18,4);g.fillRect(52,43,18,4);g.fillRect(43,43,4,4);
+if(msg)$('dica').textContent=msg}
+
+const st=$('stick');
+function mv(e){const r=st.getBoundingClientRect();let x=(e.clientX-r.left)/65-1,y=(e.clientY-r.top)/65-1,m=Math.max(1,Math.hypot(x,y));sx=x/m;sy=y/m;$('knob').style.transform=`translate(${sx*39}px,${sy*39}px)`}
+st.onpointerdown=e=>{st.setPointerCapture(e.pointerId);mv(e)};st.onpointermove=e=>{if(st.hasPointerCapture(e.pointerId))mv(e)};
+st.onpointerup=st.onpointercancel=()=>{sx=sy=0;$('knob').style.transform=''};
+const b=$('brk');b.onpointerdown=e=>{b.setPointerCapture(e.pointerId);brake=true;b.classList.add('on')};b.onpointerup=b.onpointercancel=()=>{brake=false;b.classList.remove('on')};
+function flap(){flaps=!flaps;$('flap').classList.toggle('on',flaps)}
+$('flap').onclick=flap;$('cam').onclick=nextCam;
+function nextCam(){cam=(cam+1)%CAMS.length;az=el=0;$('cam').textContent='Câmera: '+CAMS[cam]}
+function toggleGear(){if(s.ground)$('dica').textContent='O trem não recolhe no chão.';else{gear=!gear;sync()}}
+function toggleAp(){if(s.ground){$('dica').textContent='O piloto automático só funciona no ar.';return}ap=!ap;apY=s.y;apP=s.psi;sync()}
+$('gear').onclick=toggleGear;$('apb').onclick=toggleAp;$('lux').onclick=()=>{lights=!lights;sync()};
+for(const[id,v]of[['le',-1],['ld',1]]){const e=$(id);e.onpointerdown=ev=>{e.setPointerCapture(ev.pointerId);rud=v;e.classList.add('on')};e.onpointerup=e.onpointercancel=()=>{rud=0;e.classList.remove('on')}}
+$('zi').onclick=()=>zoom=Math.max(.5,zoom*.8);$('zo').onclick=()=>zoom=Math.min(3,zoom*1.25);
+const cv=$('c');cv.onpointerdown=e=>cv.setPointerCapture(e.pointerId);cv.onpointermove=e=>{if(cv.hasPointerCapture(e.pointerId)){az+=e.movementX*.01;el=clamp(el+e.movementY*.008,-.4,1.2)}};
+$('rst').onclick=reset;
+$('noite').onclick=()=>{night=!night;setNight(night);$('noite').classList.toggle('on',night);$('noite').textContent=night?'Dia':'Noite';lights=night;sync()};
+onkeydown=e=>{keys[e.key]=true;const k=e.key.toLowerCase();if(k=='w'||k=='s')$('thr').value=+$('thr').value+(k=='w'?5:-5);if(k=='f'&&!e.repeat)flap();if(k=='c'&&!e.repeat)nextCam();if(k=='g'&&!e.repeat)toggleGear();if(k=='p'&&!e.repeat)toggleAp();if(k=='l'&&!e.repeat){lights=!lights;sync()}if(k=='a')rud=-1;if(k=='d')rud=1;if(e.key.startsWith('Arrow')||e.key==' ')e.preventDefault()};
+onkeyup=e=>{keys[e.key]=false;if('adAD'.includes(e.key))rud=0};
+reset();
+let ac,o1,o2,vol,bip,rpm=0;
+function audio(){
+if(ac){if(ac.state!='running')ac.resume();return}
+const A=window.AudioContext||window.webkitAudioContext;if(!A)return;ac=new A();
+const f=ac.createBiquadFilter();f.frequency.value=600;vol=ac.createGain();vol.gain.value=0;f.connect(vol);vol.connect(ac.destination);
+o1=ac.createOscillator();o2=ac.createOscillator();o1.type='sawtooth';o2.type='square';o1.connect(f);o2.connect(f);o1.start();o2.start();
+const b=ac.createOscillator();b.frequency.value=880;bip=ac.createGain();bip.gain.value=0;b.connect(bip);bip.connect(ac.destination);b.start()}
+function sound(dt){
+const on=s.eng&&!s.crash;rpm+=((on?35+s.thr*75:0)-rpm)*Math.min(1,dt*1.8);
+if(!ac)return;const n=ac.currentTime;
+o1.frequency.setTargetAtTime(rpm+1,n,.05);o2.frequency.setTargetAtTime(rpm*.5+1,n,.05);vol.gain.setTargetAtTime(on?.12+s.thr*.1:0,n,.15);
+const stall=!s.ground&&!s.crash&&s.v<(flaps?25:29);bip.gain.setTargetAtTime(stall&&n%.4<.2?.08:0,n,.01)}
+addEventListener('pointerdown',audio);addEventListener('pointerup',audio);addEventListener('keydown',audio);
+document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
+$('eng').onclick=()=>{audio();if(s.eng&&!s.ground){$('dica').textContent='Não desligue o motor em voo.';return}s.eng=!s.eng;sync()};
+$('pista').onclick=()=>{if(!s.ground||s.v>1){$('dica').textContent='Troque de pista parado no chão.';return}
+rw=(rw+1)%RW.length;const[cx,cz,len,hd]=RW[rw],d=len/2-30;
+s.psi=hd*D;s.hd=hd;s.x=cx-Math.sin(s.psi)*d;s.z=cz+Math.cos(s.psi)*d;s.crash=false;msg='';$('pista').textContent='Pista '+(rw+1)};
+let t0=performance.now();
+(function loop(t){const dt=clamp((t-t0)/1000,0,.05);t0=t;update(dt);draw(dt);sound(dt);requestAnimationFrame(loop)})(t0);
+</script></body></html>
